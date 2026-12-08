@@ -75,49 +75,105 @@ function providerMessage(error) {
   return 'Gemini could not complete this request. Check the backend log for the provider error.';
 }
 
+
 async function generateJson(prompt, schema) {
   if (process.env.AI_DEMO_MODE !== 'false') return null;
-  if (!process.env.GEMINI_API_KEY) throw Object.assign(new Error('GEMINI_API_KEY is not configured.'), {
-    statusCode: 503,
-    publicMessage: 'Add GEMINI_API_KEY to backend/.env, then restart the backend.',
-  });
+
+  if (!process.env.GEMINI_API_KEY) {
+    throw Object.assign(new Error('GEMINI_API_KEY is not configured.'), {
+      statusCode: 503,
+      publicMessage: 'Add GEMINI_API_KEY to Render environment variables.',
+    });
+  }
 
   const { GoogleGenAI } = await import('@google/genai');
-  const client = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+  const client = new GoogleGenAI({
+    apiKey: process.env.GEMINI_API_KEY,
+  });
+
   let lastError;
+
   for (let attempt = 0; attempt < 3; attempt += 1) {
     let timer;
+
     try {
-      const interaction = await new Promise((resolve, reject) => {
-        timer = setTimeout(() => reject(new Error('Gemini request timed out')), 45000);
-        client.interactions.create({
-          model: modelName(), input: prompt, store: false,
-          generation_config: { max_output_tokens: Math.max(2048, Math.min(32768, Number(process.env.GEMINI_MAX_OUTPUT_TOKENS) || 16000)) },
-          response_format: { type: 'text', mime_type: 'application/json', ...(schema ? { schema } : {}) },
-        }).then(resolve, reject).finally(() => clearTimeout(timer));
-      });
-      if (!interaction.output_text) throw new Error('Gemini returned no JSON output');
+      const request = {
+        model: modelName(),
+        input: prompt,
+        store: false,
+        generation_config: {
+          max_output_tokens: Math.max(
+            2048,
+            Math.min(
+              32768,
+              Number(process.env.GEMINI_MAX_OUTPUT_TOKENS) || 16000
+            )
+          ),
+        },
+      };
+
+      // Pass the JSON schema directly to the SDK.
+      if (schema) {
+        request.response_format = schema;
+      }
+
+      const interaction = await Promise.race([
+        client.interactions.create(request),
+        new Promise((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error('Gemini request timed out')),
+            45000
+          );
+        }),
+      ]);
+
+      if (!interaction.output_text) {
+        throw new Error('Gemini returned no JSON output');
+      }
+
       return parseJson(interaction.output_text);
+
     } catch (error) {
       lastError = error;
-      const status = Number(error.status || error.statusCode);
-      const retryable = status === 429 || status >= 500 || /timed out/i.test(error.message || '');
+
+      const status = Number(error?.status || error?.statusCode);
+      const retryable =
+        status === 429 ||
+        status >= 500 ||
+        /timed out/i.test(error?.message || '');
+
       if (attempt === 2 || !retryable) break;
-      await new Promise((resolve) => setTimeout(resolve, 500 * 2 ** attempt));
+
+      await new Promise(resolve =>
+        setTimeout(resolve, 500 * 2 ** attempt)
+      );
+
     } finally {
       clearTimeout(timer);
     }
   }
-  console.error('[career-roadmap] Gemini provider error:', lastError?.status || lastError?.statusCode || lastError?.message);
+
+  // Log the provider's actual error without logging prompts or API keys.
+  console.error('[career-roadmap] Gemini provider details:', {
+    status: lastError?.status || lastError?.statusCode || null,
+    message: lastError?.message || null,
+    details: lastError?.error || lastError?.response?.data || null,
+  });
+
   throw Object.assign(new Error('Gemini provider request failed.'), {
     statusCode: 502,
     errorCode: 'GEMINI_PROVIDER_ERROR',
-    providerStatus: Number(lastError?.status || lastError?.statusCode) || null,
-    providerCode: lastError?.code ? String(lastError.code).slice(0, 80) : null,
+    providerStatus: Number(
+      lastError?.status || lastError?.statusCode
+    ) || null,
+    providerCode: lastError?.code
+      ? String(lastError.code).slice(0, 80)
+      : null,
     publicMessage: providerMessage(lastError),
     cause: lastError,
   });
 }
+
 
 const CATEGORY_GROUPS = [
   ['Programming', ['Python', 'Java', 'C++']], ['Algorithms', ['Data Structures', 'Algorithms']],
