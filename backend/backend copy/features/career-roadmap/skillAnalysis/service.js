@@ -1,6 +1,6 @@
 
 const { TAXONOMY, cleanResumeSkills } = require('../resume/parser');
-const modelName = () => process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
+const modelName = () => process.env.GEMINI_MODEL || 'gemini-3.8-flash';
 const RESUME_DIMENSIONS = ['Education', 'Languages', 'Achievements', 'Projects', 'Skills'];
 
 const ANALYSIS_SCHEMA = {
